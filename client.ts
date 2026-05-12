@@ -1,3 +1,6 @@
+// This entire client is vibecoded by ChatGPT.
+// That is intentional. The client is not the primary focus of this work.
+
 const args = Object.fromEntries(
   Deno.args
     .join(" ")
