@@ -46,7 +46,7 @@ let lastMove: Direction = "right";
 /* ---------------- RECONNECT CONTROL ---------------- */
 
 let reconnectDelay = 1000;
-const maxReconnectDelay = 15000;
+const maxReconnectDelay = 3000;
 let reconnecting = false;
 
 /* ---------------- CONNECT ---------------- */

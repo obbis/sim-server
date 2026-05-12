@@ -3,7 +3,7 @@ const active_players = new Set<WebSocket>()
 const observers = new Map<WebSocket, Observer>()
 const game_width: number = 10
 const game_height: number = 15
-const round_duration: number = 90000
+const round_duration: number = 60000
 const high_scores: HighScore[] = []
 
 let map: GameMap
@@ -11,7 +11,6 @@ let goal: Goal | null = null
 let game_phase: GamePhase = "waiting"
 let round_start_time: number = 0
 let first_goal_scored: boolean = false
-let interval_time: number = 1000
 
 Deno.serve((req, info) => {
   const clientIp = info.remoteAddr.hostname
@@ -77,7 +76,9 @@ Deno.serve((req, info) => {
 });
 
 setInterval(() => {
+  
   if (game_phase === "waiting" && players.size >= 1) {
+    console.log("Start.")
     start_round()
   }
 }, 1000)
@@ -115,19 +116,16 @@ function get_starting_pos(id: number): Vector {
 function perform_actions() {
   for (const socket of active_players) {
     const player = players.get(socket)
-    if (! player) continue
+    if (!player) continue
+    if (player.dead) continue
     
-    if ( player.pendingAction ) {
+    if (player.pendingAction) {
       player.currentAction = player.pendingAction
       player.pendingAction = undefined
     }
 
-    if ( player.dead ) continue
-
-    switch(player.currentAction?.action) {
-      case "move":
-        move_player(player.currentAction.value, socket)
-        break
+    if(player.currentAction?.action === "move") {
+      apply_movement(player, player.currentAction.value)
     }
   }
 }
@@ -232,74 +230,63 @@ function register_player(name: string, socket: WebSocket) {
 
 
 function move_player(direction: string, socket: WebSocket) {
-  if (game_phase !== "running") return
-  if (!active_players.has(socket)) {
-    throw new Error("You are not an active player.")
-  }
-  const dir = direction.toLowerCase()
-  const player = players.get(socket)!
-  if (player.dead || !player) return
+  const player = players.get(socket)
+  if (!player) return
+  
+  player.pendingAction = new GameInput("move", direction)
+}
 
-  const opposite =
-    (player.direction === "left" && dir === "right") ||
-    (player.direction === "right" && dir === "left") ||
-    (player.direction === "up" && dir === "down") ||
-    (player.direction === "down" && dir === "up")
-
-  if (opposite) {
-    console.log(`[${get_timestamp()}] invalid reverse move from ${player.teamName}`)
-    kill_player(player, "can't go backwards")
-    socket.send(JSON.stringify(new NonStateMessage("You are not allowed to go backwards!")))
-    return // ignore invalid move
-  }
-
-  player.direction = dir
-
+function apply_movement(player: Player, direction: string) {
   let newX = player.positions[0].x
   let newY = player.positions[0].y
 
-  switch(direction.toLowerCase()) {
-    case "left":
-      newX -= 1
-      break
-    case "right":
-      newX += 1
-      break
-    case "down":
-      newY += 1
-      break
-    case "up":
-      newY -= 1
-      break
+  switch (direction) {
+    case "left": newX--; break
+    case "right": newX++; break
+    case "up": newY--; break
+    case "down": newY++; break
   }
 
-  // Bounds check
-  if (
-    newX >= 0 &&
-    newX < map.width &&
-    newY >= 0 &&
-    newY < map.height
-  ) {
-    player.positions.unshift(new Vector(newX, newY))
-    if (player.positions.length > player.score + 1) {
-      player.positions.pop()
-    }
-    
-  } else {
-    const d = new Date().toLocaleTimeString([], {hour12: false})
-    console.log(`[${get_timestamp()}] ${player.teamName} wants to head out of bounds...`)
-    kill_player(player, "out of bounds")
-    socket.send(JSON.stringify(new NonStateMessage("You are not allowed to go out of bounds!")))
+  player.positions.unshift(new Vector(newX, newY))
+  if (player.positions.length > player.score + 1) {
+    player.positions.pop()
   }
 }
 
 function resolve_cells() {
   for (let y = 0; y < map.board.length; y++) {
     for (let x = 0; x < map.board[y].length; x++) {
-      const cell: Cell = map.board[y][x]
-      if (cell.players_in_slot.length > 1) {
-        for (const player of cell.players_in_slot) {
-          kill_player(player, "collision")
+      const cell = map.board[y][x]
+      const playersHere = cell.players_in_slot
+
+      if (playersHere.length === 0) continue
+
+      const heads = playersHere.map(player => player.positions[0])
+
+      if (playersHere.length > 1) {
+        const headCollision = new Set<string>()
+
+        for (const player of playersHere) {
+          const key = player.positions[0].x + "," + player.positions[0].y
+          if (headCollision.has(key)) {
+            kill_player(player, "head-on collision")
+          } else {
+            headCollision.add(key)
+          }
+        }
+      }
+
+      for (const player of playersHere) {
+        const head = player.positions[0]
+        if (!head) continue
+        for (const other of playersHere) {
+          if (other === player) continue
+          for (let i = 1; i < other.positions.length; i++) {
+            const segment = other.positions[i]
+            if (segment.x === head.x && segment.y == head.y) {
+              kill_player(player, `${player.teamName} tried to bite ${other.teamName}`)
+            }
+          }
         }
       }
     }
@@ -342,6 +329,7 @@ function kill_player(player: Player, cause: string) {
 }
 
 function start_round() {
+  if (game_phase !== "waiting") return
   console.log(`[${get_timestamp()}] Starting new round`)
 
   map = get_new_map()
@@ -368,9 +356,11 @@ function check_round_end() {
   const alive = get_living_players()
   const time_up = Date.now() - round_start_time >= round_duration
 
-  if ((alive === 0 || time_up) && active_players.size > 0) {
-    tally_scores()
-    
+  console.log(alive)
+  
+  if ((alive === 0 || time_up)) {
+    console.log("pung")
+    game_phase = "restarting"
     const winner = high_scores.at(0)
     if(winner) {
       console.log(`[${get_timestamp()}] ${winner.name} won with ${winner.score} points!`)
@@ -378,8 +368,6 @@ function check_round_end() {
       console.log(`[${get_timestamp()}] Round over. Restarting...`)
     }
     
-    game_phase = "restarting"
-
     for (const [socket] of players) {
       if (socket.readyState !== WebSocket.OPEN) continue
       let message = ""
@@ -393,6 +381,7 @@ function check_round_end() {
     }
 
     setTimeout(() => {
+      game_phase = "waiting"
       start_round()
     }, 2000)
   }
