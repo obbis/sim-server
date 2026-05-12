@@ -1,0 +1,239 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Spectator</title>
+
+  <style>
+    body {
+      margin: 0;
+      background: #0a0f14;
+      overflow: hidden;
+      font-family: system-ui;
+    }
+
+    #hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 10;
+      color: white;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    #status {
+      font-size: 14px;
+      opacity: 0.9;
+    }
+
+    #scores {
+      font-size: 13px;
+      line-height: 1.4;
+      padding: 6px 8px;
+      background: rgba(0,0,0,0.35);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 6px;
+      min-width: 160px;
+    }
+
+    .score-row {
+      display: flex;
+      justify-content: space-between;
+    }
+
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="hud">
+    <div id="status">Connecting...</div>
+    <div id="scores"></div>
+  </div>
+
+  <canvas id="c"></canvas>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const scoresEl = document.getElementById("scores");
+
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let state = null;
+    let ws = null;
+    let connected = false;
+
+    const colors = [
+      "cornflowerblue",
+      "orange",
+      "green",
+      "red",
+      "violet",
+      "cyan",
+      "lime",
+      "magenta",
+      "gold",
+      "deepskyblue",
+      "hotpink",
+      "chartreuse"
+    ];
+
+    function connect() {
+      const wsUrl = `ws://${location.hostname}:8000/`;
+
+      ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        connected = true;
+        statusEl.textContent = "Connected (Spectator)";
+
+        ws.send(JSON.stringify({
+          action: "observe",
+          value: "Denny"
+        }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+
+          if (msg.type === "state") {
+            state = msg.map;
+
+            if (msg.highScores) {
+              renderScores(msg.highScores);
+            }
+            return;
+          }
+
+          if (msg.type === "message") {
+            statusEl.textContent = msg.message;
+            return;
+          }
+
+        } catch {
+          statusEl.textContent = event.data;
+        }
+      };
+
+      ws.onclose = () => {
+        connected = false;
+        statusEl.textContent = "Disconnected — reconnecting...";
+        setTimeout(connect, 1000);
+      };
+
+      ws.onerror = () => ws.close();
+    }
+
+    connect();
+
+    function renderScores(scores) {
+      if (!scores) return;
+
+      scoresEl.innerHTML =
+        `<div style="opacity:0.7; margin-bottom:4px;">Scores</div>` +
+        scores
+          .sort((a, b) => b.score - a.score)
+          .map((s, i) => `
+            <div class="score-row">
+              <span>${i + 1}. ${s.name}</span>
+              <span style="color:gold">${s.score}</span>
+            </div>
+          `)
+          .join("");
+    }
+
+    function draw() {
+      requestAnimationFrame(draw);
+
+      if (!state || !connected) return;
+
+      const w = state.width;
+      const h = state.height;
+      if (!w || !h || !state.board) return;
+
+      const cellSize = Math.min(
+        canvas.width / w,
+        canvas.height / h
+      );
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const offsetX = (canvas.width - w * cellSize) / 2;
+      const offsetY = (canvas.height - h * cellSize) / 2;
+
+      // grid
+      ctx.strokeStyle = "#1f2a35";
+      ctx.lineWidth = 1;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          ctx.strokeRect(
+            offsetX + x * cellSize,
+            offsetY + y * cellSize,
+            cellSize,
+            cellSize
+          );
+        }
+      }
+
+      // cells
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const cell = state.board[y]?.[x];
+          if (!cell) continue;
+
+          const cx = offsetX + x * cellSize;
+          const cy = offsetY + y * cellSize;
+
+          // goals
+          if (cell.goals_in_slot?.length) {
+            ctx.fillStyle = "yellow";
+            ctx.beginPath();
+            ctx.arc(
+              cx + cellSize / 2,
+              cy + cellSize / 2,
+              cellSize * 0.15,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          }
+
+          // players
+          if (cell.players_in_slot?.length) {
+            for (const p of cell.players_in_slot) {
+              const colorIndex = (p.id ?? 0) % colors.length;
+
+              ctx.fillStyle = colors[colorIndex];
+              ctx.fillRect(
+                cx + cellSize * 0,
+                cy + cellSize * 0,
+                cellSize * 1,
+                cellSize * 1
+              );
+
+              ctx.fillStyle = "black";
+              ctx.font = `${Math.max(10, cellSize * 0.15)}px sans-serif`;
+              ctx.fillText(
+                p.teamName ?? "Unknown",
+                cx + 5,
+                cy + 15
+              );
+            }
+          }
+        }
+      }
+    }
+
+    draw();
+  </script>
+</body>
+</html>

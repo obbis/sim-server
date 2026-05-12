@@ -1,0 +1,11 @@
+{
+  "tasks": {
+    "dev": "deno run --watch --allow-net main.ts",
+    "client": "deno run --watch --allow-net client.ts",
+    "spectator": "deno run --watch --allow-net --allow-read spectator.ts"
+  },
+  "imports": {
+    "@std/assert": "jsr:@std/assert@1",
+    "@std/flags": "jsr:@std/flags"
+  }
+}
