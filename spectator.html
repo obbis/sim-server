@@ -73,14 +73,14 @@
 
     const colors = [
       "cornflowerblue",
-      "orange",
-      "green",
-      "red",
+      "coral",
+      "darkolivegreen",
+      "crimson",
       "violet",
-      "cyan",
-      "lime",
-      "magenta",
-      "gold",
+      "skyblue",
+      "springgreen",
+      "salmon",
+      "navajowhite",
       "deepskyblue",
       "hotpink",
       "chartreuse"
@@ -106,11 +106,13 @@
           const msg = JSON.parse(event.data);
 
           if (msg.type === "state") {
-            state = msg.map;
+            // Store the ENTIRE state message, not just the map
+            state = msg;
 
             if (msg.highScores) {
               renderScores(msg.highScores);
             }
+
             return;
           }
 
@@ -123,7 +125,6 @@
           statusEl.textContent = event.data;
         }
       };
-
       ws.onclose = () => {
         connected = false;
         statusEl.textContent = "Disconnected — reconnecting...";
@@ -156,9 +157,14 @@
 
       if (!state || !connected) return;
 
-      const w = state.width;
-      const h = state.height;
-      if (!w || !h || !state.board) return;
+      const map = state.map;
+
+      if (!map) return;
+
+      const w = map.width;
+      const h = map.height;
+
+      if (!w || !h || !map.board) return;
 
       const cellSize = Math.min(
         canvas.width / w,
@@ -170,7 +176,7 @@
       const offsetX = (canvas.width - w * cellSize) / 2;
       const offsetY = (canvas.height - h * cellSize) / 2;
 
-      // grid
+      // Grid
       ctx.strokeStyle = "#1f2a35";
       ctx.lineWidth = 1;
 
@@ -185,17 +191,16 @@
         }
       }
 
-      // cells
+      // Goals
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const cell = state.board[y]?.[x];
+          const cell = map.board[y]?.[x];
           if (!cell) continue;
 
-          const cx = offsetX + x * cellSize;
-          const cy = offsetY + y * cellSize;
-
-          // goals
           if (cell.goals_in_slot?.length) {
+            const cx = offsetX + x * cellSize;
+            const cy = offsetY + y * cellSize;
+
             ctx.fillStyle = "yellow";
             ctx.beginPath();
             ctx.arc(
@@ -207,31 +212,121 @@
             );
             ctx.fill();
           }
-
-          // players
-          if (cell.players_in_slot?.length) {
-            for (const p of cell.players_in_slot) {
-              const colorIndex = (p.id ?? 0) % colors.length;
-
-              ctx.fillStyle = colors[colorIndex];
-              ctx.fillRect(
-                cx + cellSize * 0,
-                cy + cellSize * 0,
-                cellSize * 1,
-                cellSize * 1
-              );
-
-              ctx.fillStyle = "black";
-              ctx.font = `${Math.max(10, cellSize * 0.15)}px sans-serif`;
-              ctx.fillText(
-                p.teamName ?? "Unknown",
-                cx + 5,
-                cy + 15
-              );
-            }
-          }
         }
       }
+
+      // Snakes
+      for (const player of state.current_players ?? []) {
+        const segments = player.positions ?? [];
+
+        if (!segments.length) continue;
+
+        const colorIndex =
+          (player.id ?? 0) % colors.length;
+
+        const color = colors[colorIndex];
+
+        const points = segments.map(seg => ({
+          x: offsetX + seg.x * cellSize + cellSize / 2,
+          y: offsetY + seg.y * cellSize + cellSize / 2
+        }));
+
+        const snakeWidth = cellSize * 0.8;
+        const headRadius = snakeWidth / 2;
+        const tailRadius = snakeWidth * 0.25; // 25% tail
+
+        // Body path
+        ctx.save();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = snakeWidth;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+
+        if (points.length === 1) {
+          ctx.arc(
+            points[0].x,
+            points[0].y,
+            headRadius,
+            0,
+            Math.PI * 2
+          );
+          ctx.fillStyle = color;
+          ctx.fill();
+        } else {
+          ctx.moveTo(points[0].x, points[0].y);
+
+          for (let i = 1; i < points.length; i++) {
+            const prev = points[i - 1];
+            const curr = points[i];
+
+            const mx = (prev.x + curr.x) / 2;
+            const my = (prev.y + curr.y) / 2;
+
+            ctx.quadraticCurveTo(
+              prev.x,
+              prev.y,
+              mx,
+              my
+            );
+          }
+
+          const tail = points[points.length - 1];
+
+          ctx.lineTo(tail.x, tail.y);
+          ctx.stroke();
+
+          // Head
+          const head = points[0];
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(
+            head.x,
+            head.y,
+            headRadius,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+
+          // Tail
+          ctx.globalAlpha = 0.25;
+
+          ctx.beginPath();
+          ctx.arc(
+            tail.x,
+            tail.y,
+            tailRadius,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+
+          ctx.globalAlpha = 1;
+        }
+
+        // Team label on head
+        const head = points[0];
+
+        ctx.fillStyle = "black";
+        ctx.font = `${Math.max(
+          10,
+          cellSize * 0.18
+        )}px sans-serif`;
+
+        ctx.fillText(
+          player.teamName ?? "Unknown",
+          head.x - cellSize * 0.3,
+          head.y + 4
+        );
+
+        ctx.restore();
+      }
+
+      ctx.globalAlpha = 1;
     }
 
     draw();

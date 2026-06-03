@@ -1,8 +1,11 @@
+import { log } from "node:console";
+import { kill } from "node:process";
+
 const players = new Map<WebSocket, Player>()
 const active_players = new Set<WebSocket>()
 const observers = new Map<WebSocket, Observer>()
-const game_width: number = 10
-const game_height: number = 15
+const game_width: number = 32
+const game_height: number = 32
 const round_duration: number = 60000
 const high_scores: HighScore[] = []
 
@@ -76,9 +79,8 @@ Deno.serve((req, info) => {
 });
 
 setInterval(() => {
-  
+
   if (game_phase === "waiting" && players.size >= 1) {
-    console.log("Start.")
     start_round()
   }
 }, 1000)
@@ -86,11 +88,11 @@ setInterval(() => {
 setInterval(() => {
   update_game_state()
   broadcast_game_state()
-}, 100)
+}, 75)
 
 function get_random_coordinate(): Vector {
-  const x = Math.floor(Math.random() * map.width)
-  const y = Math.floor(Math.random() * map.height)
+  const x = Math.floor(Math.random() * game_width)
+  const y = Math.floor(Math.random() * game_height)
   return new Vector(x,y)
 }
 
@@ -104,13 +106,14 @@ function get_living_players(): number {
 }
 
 function get_starting_pos(id: number): Vector {
-  const starting_positions: Vector[] = [
+  /* const starting_positions: Vector[] = [
     new Vector(0, 0),
     new Vector(0, game_height - 1),
     new Vector(game_width - 1, game_height - 1),
     new Vector(game_width - 1, 0),
   ]
-  return starting_positions[id]
+  return starting_positions[id] */
+  return get_random_coordinate()
 }
 
 function perform_actions() {
@@ -150,6 +153,7 @@ function update_game_state() {
   add_goals()
   perform_actions()
   update_player_locations()
+  check_boundaries()
   resolve_cells()
   resolve_goals()
 
@@ -209,7 +213,7 @@ function register_player(name: string, socket: WebSocket) {
     console.log(`[${get_timestamp()}] Team ${player.teamName} has already registered.`)
     throw new Error(`You are already registered as ${player.teamName}!`)
   }
-
+  
   const isNameTaken = (desired_name: string) => Array.from(players.values()).some(p => p.teamName === desired_name)
   
   if (isNameTaken(name)) {
@@ -251,6 +255,7 @@ function apply_movement(player: Player, direction: string) {
   if (player.positions.length > player.score + 1) {
     player.positions.pop()
   }
+  player.direction = direction
 }
 
 function resolve_cells() {
@@ -267,6 +272,7 @@ function resolve_cells() {
         const headCollision = new Set<string>()
 
         for (const player of playersHere) {
+          if (player.dead) continue
           const key = player.positions[0].x + "," + player.positions[0].y
           if (headCollision.has(key)) {
             kill_player(player, "head-on collision")
@@ -290,6 +296,23 @@ function resolve_cells() {
         }
       }
     }
+  }
+}
+
+function check_boundaries() {
+  for (const [socket, player] of players) {
+    if (!active_players.has(socket)) continue
+    if (player.dead) continue
+    const head = player.positions[0]
+    if (!head) continue 
+    let player_kill = false
+    if (head.x < 0 || head.y < 0) {
+      player_kill = true
+     } else if (head.x > map.width - 1 || head.y > map.height - 1) {
+      player_kill = true
+    }
+
+    if (player_kill) kill_player(player, "tried to escape")
   }
 }
 
@@ -355,11 +378,8 @@ function check_round_end() {
 
   const alive = get_living_players()
   const time_up = Date.now() - round_start_time >= round_duration
-
-  console.log(alive)
   
   if ((alive === 0 || time_up)) {
-    console.log("pung")
     game_phase = "restarting"
     const winner = high_scores.at(0)
     if(winner) {
